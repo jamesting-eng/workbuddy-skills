@@ -2,7 +2,7 @@
 name: cross-device-sync
 slug: cross-device-sync
 displayName: Cross-Device Sync for WorkBuddy
-version: "7.2.0"
+version: "7.2.2"
 summary: Local-first WorkBuddy continuity - live work on a local disk, WPS cloud as a weekly backup pipe only (v7 drops real-time sync as the default)
 license: MIT
 tags:
@@ -179,6 +179,13 @@ The push step is WRITE-ONLY toward the transit dir — it never writes back into
 so it cannot pollute memory. A **resident real-time daemon is NOT the default in v7**: it caused
 conflict copies, silent rollback and daemon fights (see "Why real-time cloud sync is NOT the
 default"). If an old setup still starts one at logon, retire it and move to the weekly automation.
+
+**To truly retire a logon daemon, MOVE the launcher OUT of `shell:startup`** — the Startup folder
+executes every entry it finds regardless of file extension. Renaming `start_sync.bat` to
+`start_sync.bat.disabled` does NOT disable it: Windows still tries to launch it at boot, fails to
+resolve the unknown extension, and pops an "Choose an app to open this .disabled file" dialog on
+every login. Move it to a non-autostart archive folder (keep it for rollback) instead. The same
+applies to any shortcut pointing at it.
 
 If using WorkBuddy's own scheduler, WorkBuddy must be running at trigger time; Windows Task
 Scheduler (`schtasks.exe`) is blocked by security policy in some sandboxes — if so, use the
