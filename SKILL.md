@@ -2,7 +2,7 @@
 name: cross-device-sync
 slug: cross-device-sync
 displayName: Cross-Device Sync for WorkBuddy
-version: "7.1.3"
+version: "7.2.0"
 summary: Local-first WorkBuddy continuity - live work on a local disk, WPS cloud as a weekly backup pipe only (v7 drops real-time sync as the default)
 license: MIT
 tags:
@@ -53,7 +53,7 @@ tree and are rejected by the SkillHub package format; `sync_cli.py` replaces all
 
 ```
 SKILL.md, README.md, PUBLISH.md, manifest.yaml, LICENSE.txt
-sync_cli.py, sync_identity.py, watch_sync.py, watchdog.py, weekly_backup.py
+sync_cli.py, sync_identity.py, handoff_push.py, watch_sync.py, watchdog.py, weekly_backup.py
 workspace_sync.py, clean_junk.py, cleanup_artifact_index.py, find_junk.py, safe_remove.py
 scripts/fix_paths.py, scripts/recover_session_jsonl.py, scripts/restore_and_merge.py
 secret-example.txt, secret.txt.example
@@ -168,10 +168,21 @@ copy/skip/error) is created at YOUR LOCAL path, never on the cloud. A second dry
 `DONE: copied=N failed=N pending=N manifest=N`: `failed>0` means exit code 1, failed files are
 NOT written into the manifest and are retried next run; `pending` is the retry count.
 
-**Scheduling it weekly (optional)**: put step 3's `--confirm` command in Task Scheduler / a
-weekly automation. If using WorkBuddy's own scheduler, WorkBuddy must be running at trigger
-time; Windows Task Scheduler (`schtasks.exe`) is blocked by security policy in some sandboxes —
-if so, use the WorkBuddy scheduler instead. Use `--dry-run` for manual checks.
+**Scheduling it weekly (recommended default)**: put step 3's `--confirm` command in a weekly
+automation. If you also need cross-device memory / handoff continuity, put the identity push in the
+SAME automation as step 0, BEFORE the backup:
+
+    python -S <sync-dir>\sync_identity.py push        # step 0: local memory/HANDOFF -> transit
+    python <your-weekly-backup-script.py> --apply     # step 1: transit + changes -> cloud
+
+The push step is WRITE-ONLY toward the transit dir — it never writes back into local workspaces,
+so it cannot pollute memory. A **resident real-time daemon is NOT the default in v7**: it caused
+conflict copies, silent rollback and daemon fights (see "Why real-time cloud sync is NOT the
+default"). If an old setup still starts one at logon, retire it and move to the weekly automation.
+
+If using WorkBuddy's own scheduler, WorkBuddy must be running at trigger time; Windows Task
+Scheduler (`schtasks.exe`) is blocked by security policy in some sandboxes — if so, use the
+WorkBuddy scheduler instead. Use `--dry-run` for manual checks.
 
 **Error messages are plain language, not raw tracebacks.** See the "Error message -> what to do"
 table in Troubleshooting. Common ones: `source is not a directory` (wrong SRC — pass the
@@ -181,6 +192,42 @@ workspace root), `manifest unreadable` (rebuild with `--seed`), `no files in clo
 **When you need the other machine to pick up work**: run/await the weekly job, then on the other
 machine read `HANDOFF.md` and "always keep on this device" for the folders you need before going
 offline.
+
+### Need the other machine NOW (before the weekly job)? One-shot handoff push
+
+The weekly job is the default, but sometimes you must hand off ahead of schedule — e.g. you need to
+continue at home tonight and the job only runs Friday 18:00. Do NOT wait, and do NOT restart the old
+real-time daemon for one session. Run `handoff_push.py` once instead:
+
+```bash
+# Preview first (prints both steps, writes nothing)
+python handoff_push.py --dry-run --backup-script "<your-weekly-backup-script.py>" --backup-args "--apply"
+
+# Then run it for real
+python handoff_push.py --backup-script "<your-weekly-backup-script.py>" --backup-args "--apply"
+# Via the unified CLI instead:
+python sync_cli.py handoff --backup-script "<your-weekly-backup-script.py>" --backup-args "--apply"
+```
+
+What it does, in order (both steps WRITE-ONLY, nothing is deleted):
+
+1. `sync_identity.py push` — local memory + `HANDOFF.md` -> the transit dir (never writes back into
+   local workspaces). It prefers the LIVE sync dir's copy over the bundled one, so it runs the same
+   code as your weekly automation.
+2. your weekly backup script in APPLY mode — transit dir + changed files -> the cloud. This is the
+   step that actually makes the other machine see your work. Supply it via `--backup-script`
+   (+ `--backup-args`), or set env `WORKBUDDY_WEEKLY_BACKUP`, or place a `weekly_wps_backup.py`
+   next to the script for auto-discovery.
+
+Then on the OTHER machine: let the cloud client finish syncing, run `python sync_cli.py pull`, and
+read `HANDOFF.md` first.
+
+Two things to know:
+- Machine-specific backup paths are NEVER hardcoded in the shipped script (portability + privacy).
+  With no backup command configured, step 2 fails LOUDLY with a fix hint — do not mistake a
+  successful step 1 for a completed handoff.
+- `--no-backup` updates the transit dir ONLY; the other machine still CANNOT see your work. Use it
+  only when a separate backup job will run immediately after.
 
 ## Quick Start
 
@@ -198,7 +245,7 @@ legacy real-time sync pipe, see "Legacy mode" sections near the end — but plan
 
 **Daily use is three sentences**:
 
-1. **Leaving a machine**: close WorkBuddy properly (tray icon -> Exit); have the AI update the handoff note; run (or await) the weekly backup.
+1. **Leaving a machine**: close WorkBuddy properly (tray icon -> Exit); have the AI update the handoff note; run (or await) the weekly backup. Need the other machine BEFORE the weekly job? Run `python handoff_push.py ...` once instead — see "Need the other machine NOW" above.
 2. **Arriving at the other machine**: tell the AI "check the handoff note" — it reads `HANDOFF.md` before doing anything else.
 3. **After finishing**: update the handoff note so the next machine can pick up.
 
@@ -207,6 +254,7 @@ legacy real-time sync pipe, see "Legacy mode" sections near the end — but plan
 | Your situation | Read |
 |----------------|------|
 | Setting up cross-device continuity | Recommended mode + Quick Start above |
+| Other PC must see my work before the weekly job | "Need the other machine NOW" above + `handoff_push.py` |
 | Cloud sync feels fragile / I lost files | "Why real-time cloud sync is NOT the default" + Troubleshooting |
 | Migrating off a live sync pipe | "Deleting Files Safely" (Three-Axe) + recovery sections |
 | Conversation history missing / blank bodies | "Recovering History Lost After 5.5.x" or the 5.4.7 SOP |
@@ -1668,10 +1716,21 @@ Mechanical sync: scans `C:\WorkBuddy` workspaces, regenerates the HANDOFF.md mac
 Single launcher that replaces the four `.bat` wrappers (`push.bat`, `pull.bat`,
 `start_sync.bat`, one-click sync). Double-click it for an interactive menu, or call
 `sync_cli.py pull` / `push` / `sync` / `verify` / `status` / `start` / `stop` /
-`startup-install`. `start` brings up the **watchdog** (which in turn supervises the
-daemon) rather than the daemon directly, so crashes stay self-healing. Distribution
-channels reject `.bat` files, so this is the only launcher that ships in the
-published package.
+`startup-install` / `handoff`. `handoff` delegates to `handoff_push.py` (one-shot pickup push).
+`start` brings up the **watchdog** (LEGACY real-time pipe — not the v7 default; see the scheduling
+paragraph above). Distribution channels reject `.bat` files, so this is the only launcher that
+ships in the published package.
+
+### handoff_push.py (v7.2.0+)
+
+One-shot "I need the other PC to see my work NOW" push, ahead of the scheduled weekly job.
+Two SAFE write-only steps: `sync_identity.py push` (local memory + HANDOFF -> transit dir), then
+your weekly backup script in APPLY mode (transit + changes -> cloud). Prefers the live sync dir's
+`sync_identity.py` over the bundled copy; machine paths are NEVER hardcoded. Args:
+`--backup-script PATH`, `--backup-args "..."`, `--sync-script PATH`, `--no-backup`, `--dry-run`.
+Env `WORKBUDDY_WEEKLY_BACKUP` also works. Fails LOUDLY if no backup command is configured — a
+successful push alone does NOT make the other machine see your work. See "Need the other machine
+NOW" above.
 
 ### scripts/fix_paths.py
 

@@ -19,6 +19,7 @@
 #     python sync_cli.py sync           # pull, then ensure the chain is up
 #     python sync_cli.py startup-install    # run the chain at Windows logon
 #     python sync_cli.py startup-remove     # undo the above
+#     python sync_cli.py handoff            # one-shot push: other PC picks up NOW
 #
 # All console output is ASCII-only on purpose: Chinese text in launcher
 # scripts has repeatedly been mangled by Windows codepage conversion and
@@ -282,6 +283,22 @@ def cmd_verify() -> int:
     return run("workspace_sync.py", "--verify")
 
 
+def cmd_handoff() -> int:
+    """One-shot push for a temporary pickup before the scheduled weekly job.
+
+    Delegates to handoff_push.py (two SAFE write-only steps). Pass-through args
+    are read verbatim from sys.argv after the 'handoff' token, because main()
+    strips leading-dash flags from the generic argument list.
+    """
+    rest = []
+    try:
+        idx = [a.lower() for a in sys.argv].index("handoff")
+        rest = sys.argv[idx + 1:]
+    except ValueError:
+        pass
+    return run("handoff_push.py", *rest)
+
+
 def cmd_sync() -> int:
     print("=" * 62)
     print("  ONE-CLICK SYNC")
@@ -350,6 +367,7 @@ def cmd_menu() -> int:
         print(f"  machine : {machine_id()}")
         print(f"  daemon  : {'RUNNING' if running else 'NOT RUNNING'} (pid={pid or '-'})")
         print("-" * 62)
+        print("  h) handoff - push NOW so the other PC can pick up")
         print("  1) pull    - arriving at this PC (pull + verify)")
         print("  2) push    - leaving this PC (HANDOFF + push + verify)")
         print("  3) sync    - pull, then bring up the daemon chain")
@@ -362,7 +380,7 @@ def cmd_menu() -> int:
         print("  0) exit")
         print("-" * 62)
         try:
-            choice = input("  select [0-9]: ").strip()
+            choice = input("  select [0-9/h]: ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -372,6 +390,7 @@ def cmd_menu() -> int:
             "1": cmd_pull, "2": cmd_push, "3": cmd_sync, "4": cmd_verify,
             "5": cmd_status, "6": cmd_start, "7": cmd_stop,
             "8": cmd_startup_install, "9": cmd_startup_remove,
+            "h": cmd_handoff,
         }
         handler = handlers.get(choice)
         if handler is None:
@@ -395,6 +414,7 @@ COMMANDS = {
     "stop": cmd_stop,
     "startup-install": cmd_startup_install,
     "startup-remove": cmd_startup_remove,
+    "handoff": cmd_handoff,
     "menu": cmd_menu,
 }
 
